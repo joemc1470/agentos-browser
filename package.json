@@ -1,0 +1,47 @@
+{
+  "name": "agent-browser",
+  "version": "0.1.0",
+  "description": "Token-efficient web browsing for AI agents",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "agent-browser": "./bin/agent-browser.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "ts-node --esm src/cli.ts",
+    "start": "node dist/cli.js"
+  },
+  "keywords": [
+    "ai",
+    "agent",
+    "browser",
+    "web-scraping",
+    "llm",
+    "context",
+    "token-efficient"
+  ],
+  "author": "Joe McLaughlin",
+  "license": "MIT",
+  "dependencies": {
+    "@mozilla/readability": "^0.5.0",
+    "cheerio": "^1.0.0",
+    "commander": "^12.0.0",
+    "jsdom": "^25.0.0",
+    "playwright": "^1.44.0",
+    "playwright-extra": "^4.3.6",
+    "puppeteer-extra-plugin-stealth": "^2.11.2",
+    "turndown": "^7.2.0"
+  },
+  "devDependencies": {
+    "@types/jsdom": "^21.1.7",
+    "@types/node": "^20.0.0",
+    "@types/turndown": "^5.0.4",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.4.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
