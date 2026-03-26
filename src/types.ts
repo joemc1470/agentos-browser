@@ -99,3 +99,98 @@ export interface Cookie {
   secure?: boolean;
   sameSite?: 'Strict' | 'Lax' | 'None';
 }
+
+// ── TTS Types ────────────────────────────────────────────────────────────────
+
+/** Supported audio output formats */
+export type AudioFormat = 'mp3' | 'wav' | 'pcm' | 'flac' | 'opus';
+
+/** Configuration for VoxtralTTS client */
+export interface TTSConfig {
+  /** Mistral API key (or env MISTRAL_API_KEY) */
+  apiKey?: string;
+  /** Base URL — defaults to https://api.mistral.ai, override for self-hosted vLLM */
+  baseUrl?: string;
+  /** Default voice ID or preset name */
+  defaultVoice?: string;
+  /** Default audio format (default: mp3) */
+  defaultFormat?: AudioFormat;
+  /** Default language code (default: en) */
+  defaultLanguage?: string;
+  /** Request timeout in ms (default: 30000) */
+  timeout?: number;
+}
+
+/** Options for a single speak() or speakStream() call */
+export interface SpeakOptions {
+  /** Voice ID or preset name (overrides config default) */
+  voice?: string;
+  /** Audio format (overrides config default) */
+  format?: AudioFormat;
+  /** Language code: en, fr, de, es, nl, pt, it, hi, ar */
+  language?: string;
+  /** Model identifier (default: mistral-tts-latest) */
+  model?: string;
+  /** Speed multiplier (0.5 – 2.0, default: 1.0) */
+  speed?: number;
+}
+
+/** Result from speak() */
+export interface TTSResult {
+  /** Raw audio buffer */
+  audio: Buffer;
+  /** Audio format */
+  format: AudioFormat;
+  /** Duration in seconds (estimated from buffer size, not always exact) */
+  durationEstimate?: number;
+  /** Voice used */
+  voice: string;
+  /** Characters synthesized */
+  charCount: number;
+}
+
+/** Options when creating a custom voice */
+export interface VoiceCreateOptions {
+  /** URL-friendly slug */
+  slug?: string;
+  /** Languages this voice supports */
+  languages?: string[];
+  /** Gender label */
+  gender?: string;
+  /** Approximate speaker age */
+  age?: number;
+  /** Arbitrary tags for filtering */
+  tags?: string[];
+}
+
+/** A registered voice */
+export interface Voice {
+  /** Unique voice ID */
+  id: string;
+  /** Display name */
+  name: string;
+  /** URL-friendly slug */
+  slug?: string;
+  /** Languages */
+  languages?: string[];
+  /** Gender */
+  gender?: string;
+  /** Age */
+  age?: number;
+  /** Tags */
+  tags?: string[];
+  /** When the voice was created */
+  createdAt?: string;
+}
+
+/** Error from the TTS API */
+export class TTSError extends Error {
+  constructor(
+    message: string,
+    public readonly statusCode?: number,
+    public readonly body?: unknown
+  ) {
+    super(message);
+    this.name = 'TTSError';
+  }
+}

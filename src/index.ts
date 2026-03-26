@@ -20,7 +20,15 @@ export type {
   ParallelOptions,
   CachedResult,
   Cookie,
+  // TTS types
+  TTSConfig,
+  SpeakOptions,
+  TTSResult,
+  Voice,
+  VoiceCreateOptions,
+  AudioFormat,
 } from './types.js';
+export { TTSError } from './types.js';
 
 export { fetchPage } from './fetcher.js';
 export { extractContent } from './extractor.js';
@@ -29,6 +37,7 @@ export { ContentCache } from './cache.js';
 export { SessionManager } from './session.js';
 export { fetchMany } from './parallel.js';
 export type { FetchResult } from './parallel.js';
+export { VoxtralTTS } from './tts.js';
 
 // ── High-level convenience API ───────────────────────────────────────────────
 

@@ -1,7 +1,7 @@
 {
   "name": "agent-browser",
-  "version": "0.1.0",
-  "description": "Token-efficient web browsing for AI agents",
+  "version": "0.2.0",
+  "description": "Token-efficient web browsing and text-to-speech for AI agents",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

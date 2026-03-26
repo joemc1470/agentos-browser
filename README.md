@@ -1,8 +1,9 @@
 # agent-browser
 
-**Token-efficient web browsing for AI agents.**
+**Token-efficient web browsing and text-to-speech for AI agents.**
 
 Your agent doesn't need 50,000 tokens of HTML. It needs 500 tokens of content.
+Now it can speak that content aloud.
 
 ```bash
 npm install agent-browser
@@ -187,11 +188,136 @@ agent-browser/
 │   ├── cache.ts        — file-based LRU cache (~/.agent-browser/cache/)
 │   ├── parallel.ts     — concurrent multi-URL fetching
 │   ├── session.ts      — cookie persistence per session name
+│   ├── tts.ts          — Voxtral TTS integration (speak, stream, voices)
 │   ├── cli.ts          — Commander CLI
 │   └── index.ts        — public API exports
 └── bin/
     └── agent-browser.js — CLI entry point
 ```
+
+---
+
+## Text-to-Speech (Voxtral TTS)
+
+**v0.2.0** adds speech synthesis powered by [Mistral's Voxtral TTS](https://mistral.ai/news/voxtral-tts) — a 4B parameter open-weight model that beats ElevenLabs in human preference tests.
+
+Works with both **Mistral's cloud API** and **self-hosted vLLM** instances.
+
+### Setup
+
+```bash
+# Cloud API (Mistral)
+export MISTRAL_API_KEY=your-key-here
+
+# OR self-hosted (vLLM on your own hardware)
+export VOXTRAL_BASE_URL=http://localhost:8091
+```
+
+### CLI: Speak Text
+
+```bash
+# Basic — speaks to stdout (pipe to player or file)
+agent-browser speak "Hello, I'm your AI agent" --output hello.mp3
+
+# Choose voice, format, language
+agent-browser speak "Bonjour le monde" --voice french-female --format wav --language fr --output bonjour.wav
+
+# Streaming mode (lowest latency)
+agent-browser speak "Real-time speech" --stream --format pcm --output stream.pcm
+
+# Self-hosted vLLM
+agent-browser speak "Running locally" --base-url http://localhost:8091 --output local.mp3
+```
+
+### CLI: Speak a Web Page (the killer feature)
+
+Browse + extract + speak in one pipeline:
+
+```bash
+# Fetch a URL, extract content, speak it
+agent-browser speak-page https://example.com/article --output article.mp3
+
+# With token budget (don't read the whole page, just the highlights)
+agent-browser speak-page https://news.ycombinator.com --budget 500 --output hn.mp3
+
+# Query-focused: only speak sections relevant to your question
+agent-browser speak-page https://docs.example.com --query "install instructions" --output install.mp3
+
+# Verbose: see extraction stats
+agent-browser speak-page https://example.com --output out.mp3 --verbose
+# → Fetching https://example.com...
+# → Title: Example Domain
+# → Extracted: ~1200 tokens → Speaking: ~800 tokens (3200 chars)
+# → Spoke "Example Domain" → out.mp3 (~12.5s)
+```
+
+### CLI: Voice Management
+
+```bash
+# List available voices
+agent-browser voices
+
+# Create a custom voice from a 3-25 second audio sample
+agent-browser voice-create "my-agent" ./voice-sample.wav --languages en,fr --gender female
+
+# Delete a voice
+agent-browser voice-delete voice_abc123
+```
+
+### API: Programmatic Usage
+
+```typescript
+import { VoxtralTTS, browse } from 'agent-browser';
+
+// Initialize TTS
+const tts = new VoxtralTTS({
+  // apiKey: 'sk-...',          // or set MISTRAL_API_KEY env
+  // baseUrl: 'http://localhost:8091',  // for self-hosted vLLM
+  defaultVoice: 'vivian',
+  defaultFormat: 'mp3',
+});
+
+// Simple text-to-speech
+const result = await tts.speak('Hello from AgentOS');
+writeFileSync('hello.mp3', result.audio);
+console.log(`Duration: ~${result.durationEstimate}s`);
+
+// Streaming (for real-time playback)
+for await (const chunk of tts.speakStream('Streaming audio in real time')) {
+  process.stdout.write(chunk); // pipe to audio player
+}
+
+// Browse + Speak pipeline
+const { text } = await browse('https://example.com', { maxTokens: 1000 });
+const speech = await tts.speak(text);
+writeFileSync('page.mp3', speech.audio);
+
+// Voice cloning
+const voice = await tts.createVoice('my-agent', './sample.wav', {
+  languages: ['en'],
+  gender: 'female',
+  tags: ['agent', 'friendly'],
+});
+const personalized = await tts.speak('I have my own voice now', { voice: voice.id });
+```
+
+### Supported Languages
+
+English, French, German, Spanish, Dutch, Portuguese, Italian, Hindi, Arabic.
+
+Cross-lingual voice adaptation: clone a French voice, speak English with a French accent.
+
+### Audio Formats
+
+| Format | Use Case |
+|--------|----------|
+| `mp3`  | Default, compressed, good for storage |
+| `wav`  | Uncompressed, highest quality |
+| `pcm`  | Raw float32, lowest latency streaming (~0.8s TTFA) |
+| `flac` | Lossless compression |
+| `opus` | Low bitrate, good for streaming |
+
+---
 
 ### Key Design Decisions
 

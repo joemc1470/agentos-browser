@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 
 import { Command } from 'commander';
+import { writeFileSync, readFileSync } from 'node:fs';
 import { fetchPage } from './fetcher.js';
 import { extractContent } from './extractor.js';
 import { budgetContent, estimateTokens } from './budgeter.js';
 import { ContentCache } from './cache.js';
 import { fetchMany } from './parallel.js';
-import type { FetchOptions } from './types.js';
+import { VoxtralTTS } from './tts.js';
+import type { FetchOptions, AudioFormat } from './types.js';
 
 const program = new Command();
 
@@ -205,6 +207,204 @@ cacheCmd
     const stats = cache.stats();
     process.stdout.write(`Cache entries: ${stats.entries}\n`);
     process.stdout.write(`Cache size: ${stats.sizeMb} MB\n`);
+  });
+
+// ── speak command ────────────────────────────────────────────────────────────
+
+program
+  .command('speak <text>')
+  .description('Convert text to speech using Voxtral TTS')
+  .option('--voice <name>', 'Voice ID or preset name')
+  .option('--format <fmt>', 'Audio format: mp3 | wav | pcm | flac | opus', 'mp3')
+  .option('--language <code>', 'Language code: en, fr, de, es, nl, pt, it, hi, ar', 'en')
+  .option('--output <path>', 'Output file path (default: stdout as base64)')
+  .option('--speed <n>', 'Speed multiplier (0.5 – 2.0)', parseFloat)
+  .option('--base-url <url>', 'API base URL (for self-hosted vLLM)')
+  .option('--stream', 'Stream audio chunks')
+  .action(async (text: string, opts) => {
+    const tts = new VoxtralTTS({
+      baseUrl: opts.baseUrl,
+      defaultVoice: opts.voice,
+      defaultFormat: opts.format as AudioFormat,
+      defaultLanguage: opts.language,
+    });
+
+    if (opts.stream) {
+      const chunks: Buffer[] = [];
+      for await (const chunk of tts.speakStream(text, { speed: opts.speed })) {
+        if (opts.output) {
+          chunks.push(chunk);
+        } else {
+          process.stdout.write(chunk);
+        }
+      }
+      if (opts.output && chunks.length) {
+        writeFileSync(opts.output, Buffer.concat(chunks));
+        process.stderr.write(`Wrote streaming audio to ${opts.output}\n`);
+      }
+    } else {
+      const result = await tts.speak(text, { speed: opts.speed });
+
+      if (opts.output) {
+        writeFileSync(opts.output, result.audio);
+        process.stderr.write(
+          `Wrote ${result.format} audio to ${opts.output}` +
+          (result.durationEstimate ? ` (~${result.durationEstimate.toFixed(1)}s)` : '') +
+          `\n`
+        );
+      } else {
+        // Write raw binary to stdout (pipe to file or player)
+        process.stdout.write(result.audio);
+      }
+    }
+  });
+
+// ── speak-page command ───────────────────────────────────────────────────────
+
+program
+  .command('speak-page <url>')
+  .description('Fetch a URL, extract content, and speak it — browse + TTS in one pipeline')
+  .option('--voice <name>', 'Voice ID or preset name')
+  .option('--format <fmt>', 'Audio format: mp3 | wav | pcm | flac | opus', 'mp3')
+  .option('--language <code>', 'Language code', 'en')
+  .option('--output <path>', 'Output file path (required)')
+  .option('--budget <tokens>', 'Max tokens of content to speak', parseInt)
+  .option('--query <text>', 'Focus extraction on this query before speaking')
+  .option('--speed <n>', 'Speed multiplier (0.5 – 2.0)', parseFloat)
+  .option('--base-url <url>', 'API base URL (for self-hosted vLLM)')
+  .option('--no-playwright', 'Skip Playwright (faster, static only)')
+  .option('--verbose', 'Print extraction metadata to stderr')
+  .action(async (url: string, opts) => {
+    // Step 1: Fetch + Extract
+    if (opts.verbose) {
+      process.stderr.write(`Fetching ${url}...\n`);
+    }
+
+    const fetchOpts: FetchOptions = {
+      noPlaywright: !opts.playwright,
+      query: opts.query,
+    };
+
+    const page = await fetchPage(url, fetchOpts);
+    const content = await extractContent(page.html, {
+      url: page.url,
+      query: opts.query,
+    });
+
+    // Step 2: Budget the text
+    let textToSpeak: string;
+    if (opts.budget) {
+      textToSpeak = budgetContent(content, opts.budget);
+    } else {
+      textToSpeak = content.markdown;
+    }
+
+    // Strip markdown syntax for cleaner speech
+    textToSpeak = textToSpeak
+      .replace(/^#{1,6}\s+/gm, '')
+      .replace(/\*\*(.*?)\*\*/g, '$1')
+      .replace(/\*(.*?)\*/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/^\s*[-*+]\s+/gm, '  ')
+      .replace(/\|[^\n]+\|/g, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+
+    if (opts.verbose) {
+      const tokens = estimateTokens(textToSpeak);
+      process.stderr.write(
+        `Title: ${content.title}\n` +
+        `Extracted: ~${content.tokenEstimate} tokens → Speaking: ~${tokens} tokens (${textToSpeak.length} chars)\n`
+      );
+    }
+
+    // Step 3: Speak
+    const tts = new VoxtralTTS({
+      baseUrl: opts.baseUrl,
+      defaultVoice: opts.voice,
+      defaultFormat: opts.format as AudioFormat,
+      defaultLanguage: opts.language,
+    });
+
+    const result = await tts.speak(textToSpeak, { speed: opts.speed });
+
+    if (opts.output) {
+      writeFileSync(opts.output, result.audio);
+      process.stderr.write(
+        `Spoke "${content.title}" → ${opts.output}` +
+        (result.durationEstimate ? ` (~${result.durationEstimate.toFixed(1)}s)` : '') +
+        `\n`
+      );
+    } else {
+      process.stdout.write(result.audio);
+    }
+  });
+
+// ── voices command ───────────────────────────────────────────────────────────
+
+program
+  .command('voices')
+  .description('List available Voxtral TTS voices')
+  .option('--base-url <url>', 'API base URL (for self-hosted vLLM)')
+  .action(async (opts) => {
+    const tts = new VoxtralTTS({ baseUrl: opts.baseUrl });
+    const voices = await tts.listVoices();
+
+    if (voices.length === 0) {
+      process.stdout.write('No voices found.\n');
+      return;
+    }
+
+    for (const v of voices) {
+      const tags = [
+        v.gender,
+        v.languages?.join(', '),
+        v.tags?.join(', '),
+      ].filter(Boolean).join(' · ');
+
+      process.stdout.write(
+        `${v.id}  ${v.name}${tags ? `  (${tags})` : ''}\n`
+      );
+    }
+  });
+
+// ── voice-create command ─────────────────────────────────────────────────────
+
+program
+  .command('voice-create <name> <audio-file>')
+  .description('Create a custom voice from an audio sample (3–25 seconds)')
+  .option('--languages <codes>', 'Comma-separated language codes', (v: string) => v.split(','))
+  .option('--gender <g>', 'Gender label')
+  .option('--age <n>', 'Approximate speaker age', parseInt)
+  .option('--tags <t>', 'Comma-separated tags', (v: string) => v.split(','))
+  .option('--slug <s>', 'URL-friendly slug')
+  .option('--base-url <url>', 'API base URL (for self-hosted vLLM)')
+  .action(async (name: string, audioFile: string, opts) => {
+    const tts = new VoxtralTTS({ baseUrl: opts.baseUrl });
+    const voice = await tts.createVoice(name, audioFile, {
+      languages: opts.languages,
+      gender: opts.gender,
+      age: opts.age,
+      tags: opts.tags,
+      slug: opts.slug,
+    });
+
+    process.stdout.write(
+      `Created voice: ${voice.name} (${voice.id})\n`
+    );
+  });
+
+// ── voice-delete command ─────────────────────────────────────────────────────
+
+program
+  .command('voice-delete <voice-id>')
+  .description('Delete a custom voice')
+  .option('--base-url <url>', 'API base URL (for self-hosted vLLM)')
+  .action(async (voiceId: string, opts) => {
+    const tts = new VoxtralTTS({ baseUrl: opts.baseUrl });
+    await tts.deleteVoice(voiceId);
+    process.stdout.write(`Deleted voice: ${voiceId}\n`);
   });
 
 // ── parse ────────────────────────────────────────────────────────────────────
