@@ -518,7 +518,11 @@ function resolveValue(raw: string, credentials: Record<string, string>): string 
  * errors — empty means valid. Deliberately dependency-free (Joe's npm
  * supply-chain guard); not a full Draft-2020 implementation.
  */
-function validateAgainstSchema(value: unknown, schema: any, path = '$'): string[] {
+// Exported (test seam only, 2026-08-25): no behavior change — lets the test
+// suite exercise schema validation and the LLM-extraction fallback/retry
+// logic directly via a stubbed globalThis.fetch, without needing a real
+// browser page (BrowserAPI.extract() requires playwright).
+export function validateAgainstSchema(value: unknown, schema: any, path = '$'): string[] {
   if (!schema || typeof schema !== 'object') return [];
   const errors: string[] = [];
   const t = schema.type;
@@ -564,7 +568,7 @@ async function callExtractionLLM(prompt: string): Promise<unknown> {
   throw new Error('no LLM backend');
 }
 
-async function tryLLMExtraction(
+export async function tryLLMExtraction(
   markdown: string,
   query: string,
   schema?: unknown

@@ -12,7 +12,8 @@
   "scripts": {
     "build": "tsc",
     "dev": "ts-node --esm src/cli.ts",
-    "start": "node dist/cli.js"
+    "start": "node dist/cli.js",
+    "test": "bun test"
   },
   "keywords": [
     "ai",

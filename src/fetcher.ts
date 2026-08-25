@@ -40,7 +40,10 @@ const KNOWN_SPA_DOMAINS = [
   'app.slack.com',
 ];
 
-function isKnownSPA(url: string): boolean {
+// Exported (test seam only, 2026-08-25): pure URL/HTML decision predicates,
+// no behavior change — lets the test suite pin the tier-decision logic
+// without launching playwright/patchright.
+export function isKnownSPA(url: string): boolean {
   try {
     const hostname = new URL(url).hostname;
     return KNOWN_SPA_DOMAINS.some((d) => hostname === d || hostname.endsWith(`.${d}`));
@@ -63,7 +66,7 @@ const USER_AGENTS = [
   'Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0',
 ];
 
-function randomUA(): string {
+export function randomUA(): string {
   return USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
 }
 
@@ -211,7 +214,7 @@ function backoffDelay(attempt: number): Promise<void> {
   return new Promise((r) => setTimeout(r, base + jitter));
 }
 
-function looksLikeSpA(html: string): boolean {
+export function looksLikeSpA(html: string): boolean {
   return JS_FRAMEWORK_PATTERNS.some((re) => re.test(html));
 }
 
@@ -219,7 +222,7 @@ function looksLikeSpA(html: string): boolean {
  * Detect if the fetched content is mostly CSS/JS garbage.
  * If the ratio of visible text to total HTML is very low, it's garbage.
  */
-function looksLikeGarbage(html: string): boolean {
+export function looksLikeGarbage(html: string): boolean {
   // Strip all tags
   const textOnly = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   // Strip CSS-like content (long runs of selectors/properties)
@@ -245,7 +248,7 @@ function looksLikeGarbage(html: string): boolean {
   return false;
 }
 
-function extractTitleFromHtml(html: string): string {
+export function extractTitleFromHtml(html: string): string {
   const match = html.match(/<title[^>]*>([^<]*)<\/title>/i);
   return match ? match[1].trim() : '';
 }
@@ -577,7 +580,7 @@ const AUTH_BENEFIT_DOMAINS = [
   'github.com',
 ];
 
-function benefitsFromAuth(url: string): boolean {
+export function benefitsFromAuth(url: string): boolean {
   try {
     const hostname = new URL(url).hostname;
     return AUTH_BENEFIT_DOMAINS.some((d) => hostname === d || hostname.endsWith(`.${d}`));

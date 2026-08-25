@@ -56,8 +56,12 @@ function buildHeader(content: ExtractedContent): string {
 
 /**
  * Truncate a string to fit within a token budget without cutting mid-sentence.
+ *
+ * Exported (test seam only, 2026-08-25): no behavior change, lets the test
+ * suite pin the sentence-boundary truncation contract directly instead of
+ * only indirectly through budgetContent's section-assembly logic.
  */
-function smartTruncate(text: string, maxTokens: number): string {
+export function smartTruncate(text: string, maxTokens: number): string {
   if (estimateTokens(text) <= maxTokens) return text;
 
   const maxChars = maxTokens * 4;
