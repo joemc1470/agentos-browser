@@ -13,6 +13,7 @@ import { join } from 'path';
 import { homedir } from 'os';
 import { mkdir } from 'fs/promises';
 import { AdapterRegistry } from './adapters/index.js';
+import { smartTruncate } from './budgeter.js';
 import type { SiteAdapter, Endpoint, ExtractRule, LoginStep, APIResponse } from './adapters/types.js';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -568,6 +569,16 @@ async function callExtractionLLM(prompt: string): Promise<unknown> {
   throw new Error('no LLM backend');
 }
 
+// Token budget for the page content fed to the extraction model. The old
+// hard `slice(0, 12_000)` chars (~3k tokens) silently dropped the tail of
+// long pages mid-word; smartTruncate cuts on a sentence boundary against a
+// real token count, and LLM_EXTRACT_TOKENS lets a larger-context model
+// (qwen3-30b etc.) see far more of the page. Default matches the old cap.
+function extractInputTokens(): number {
+  const n = Number(process.env['LLM_EXTRACT_TOKENS']);
+  return Number.isFinite(n) && n > 0 ? n : 3000;
+}
+
 export async function tryLLMExtraction(
   markdown: string,
   query: string,
@@ -594,7 +605,7 @@ export async function tryLLMExtraction(
 Only return valid JSON. No explanation, no markdown fences.
 
 Content:
-${markdown.slice(0, 12_000)}`;
+${smartTruncate(markdown, extractInputTokens())}`;
 
   try {
     let result = await callExtractionLLM(basePrompt);
@@ -632,6 +643,16 @@ ${errors.slice(0, 10).map((e) => `- ${e}`).join('\n')}`;
   }
 }
 
+// One bound for every LLM call. A wedged-but-accepting backend (flaky-Forge
+// signature: ollama takes the connection, never answers) must degrade into
+// tryLLMExtraction's raw-content fallback well inside the MCP wrapper's 90s
+// kill, not stall past it. Tunable because bigger models legitimately need
+// longer (LLM_TIMEOUT_MS), e.g. qwen3-30b vs llama3.1:8b.
+function llmTimeoutMs(): number {
+  const n = Number(process.env['LLM_TIMEOUT_MS']);
+  return Number.isFinite(n) && n > 0 ? n : 60_000;
+}
+
 async function callLocalLLM(prompt: string, baseUrl: string): Promise<unknown> {
   const resp = await fetch(`${baseUrl.replace(/\/$/, '')}/v1/chat/completions`, {
     method: 'POST',
@@ -647,7 +668,7 @@ async function callLocalLLM(prompt: string, baseUrl: string): Promise<unknown> {
       // Gemma-4 QAT on Forge needs thinking disabled or content comes back empty
       chat_template_kwargs: { enable_thinking: false },
     }),
-    signal: AbortSignal.timeout(60_000),
+    signal: AbortSignal.timeout(llmTimeoutMs()),
   });
   if (!resp.ok) throw new Error(`local LLM error: ${resp.status}`);
   const json = (await resp.json()) as any;
@@ -681,6 +702,7 @@ async function callOpenAI(prompt: string, apiKey: string): Promise<unknown> {
       messages: [{ role: 'user', content: prompt }],
       temperature: 0,
     }),
+    signal: AbortSignal.timeout(llmTimeoutMs()),
   });
   if (!resp.ok) throw new Error(`OpenAI API error: ${resp.status}`);
   const json = (await resp.json()) as any;
@@ -705,6 +727,7 @@ async function callAnthropic(prompt: string, apiKey: string): Promise<unknown> {
       max_tokens: 2048,
       messages: [{ role: 'user', content: prompt }],
     }),
+    signal: AbortSignal.timeout(llmTimeoutMs()),
   });
   if (!resp.ok) throw new Error(`Anthropic API error: ${resp.status}`);
   const json = (await resp.json()) as any;

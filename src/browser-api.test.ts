@@ -20,6 +20,7 @@ const realFetch = globalThis.fetch;
 interface Call {
   url: string;
   body: any;
+  signal?: AbortSignal;
 }
 
 let calls: Call[] = [];
@@ -30,7 +31,7 @@ function stubFetch(responses: Array<() => Response>) {
   const queue = [...responses];
   globalThis.fetch = (async (input: any, init?: any) => {
     const body = init?.body ? JSON.parse(init.body as string) : undefined;
-    calls.push({ url: String(input), body });
+    calls.push({ url: String(input), body, signal: init?.signal ?? undefined });
     const next = queue.shift();
     if (!next) throw new Error("stubFetch: no queued response left for call " + calls.length);
     return next();
@@ -142,7 +143,7 @@ test("schema mismatch: does not retry a second time even if the retry itself thr
   const queue = [chatResponse('{"name":"Widget"}')];
   globalThis.fetch = (async (input: any, init?: any) => {
     const body = init?.body ? JSON.parse(init.body as string) : undefined;
-    calls.push({ url: String(input), body });
+    calls.push({ url: String(input), body, signal: init?.signal ?? undefined });
     const next = queue.shift();
     if (!next) throw new Error("network down");
     return next();
@@ -170,6 +171,51 @@ test("LLM backend failure (e.g. 500) falls back to raw content with an explanato
 });
 
 // ── validateAgainstSchema (direct unit tests) ───────────────────────────────
+
+test("every LLM call carries an abort signal (bounded — a wedged backend can't stall past the wrapper)", async () => {
+  process.env.LLM_URL = "http://stub-llm.test";
+  try {
+    stubFetch([chatResponse('{"a":1}')]);
+    await tryLLMExtraction("content here.", "get a");
+    expect(calls.length).toBe(1);
+    expect(calls[0].signal).toBeInstanceOf(AbortSignal);
+  } finally {
+    delete process.env.LLM_URL;
+  }
+});
+
+test("extract input is token-budgeted at a sentence boundary (LLM_EXTRACT_TOKENS), not a blind char slice", async () => {
+  process.env.LLM_URL = "http://stub-llm.test";
+  // Budget of 60 tokens: the early sentences fit, the tail sentinel must not.
+  process.env.LLM_EXTRACT_TOKENS = "60";
+  try {
+    const early = "The opening sentence carries the headline fact. ";
+    const filler = "This filler sentence pads the document with more words to spend the budget. ".repeat(30);
+    const content = early + filler + "ZZTAILSENTINELZZ is only in the final sentence.";
+
+    stubFetch([chatResponse('{"a":1}')]);
+    await tryLLMExtraction(content, "get a");
+    const prompt: string = calls[0].body.messages[0].content;
+    expect(prompt).toContain("The opening sentence carries the headline fact.");
+    expect(prompt).not.toContain("ZZTAILSENTINELZZ");
+    // Truncation is explicit, not silent: smartTruncate appends a marker so
+    // the model knows the page was cut — and the text right before that
+    // marker ends on a sentence boundary, not mid-word.
+    expect(prompt).toContain("*[content truncated to fit token budget]*");
+    const beforeMarker = prompt.split("*[content truncated")[0].trimEnd();
+    expect(beforeMarker).toMatch(/[.!?]$/);
+
+    // And with a generous budget the tail IS present — proving the cap is
+    // what excluded it, not some unrelated filtering.
+    process.env.LLM_EXTRACT_TOKENS = "50000";
+    stubFetch([chatResponse('{"a":1}')]);
+    await tryLLMExtraction(content, "get a");
+    expect(calls[0].body.messages[0].content).toContain("ZZTAILSENTINELZZ");
+  } finally {
+    delete process.env.LLM_URL;
+    delete process.env.LLM_EXTRACT_TOKENS;
+  }
+});
 
 test("validateAgainstSchema: flags a top-level type mismatch and does not cascade into properties", () => {
   const errors = validateAgainstSchema(42, { type: "string" });
