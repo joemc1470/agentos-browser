@@ -633,7 +633,10 @@ async function callLocalLLM(prompt: string, baseUrl: string): Promise<unknown> {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: 'local',
+      // Model name must exist on the target OpenAI-compat server. ollama 404s
+      // an unknown name (the old hardcoded 'local' matched a llama-server proxy,
+      // not ollama). Override via LLM_MODEL; default to a broadly-available one.
+      model: process.env['LLM_MODEL'] ?? 'llama3.1:8b',
       messages: [{ role: 'user', content: prompt }],
       temperature: 0,
       max_tokens: 2048,
