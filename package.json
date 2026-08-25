@@ -9,8 +9,14 @@
     "agentos-browser": "./bin/agentos-browser.js",
     "agent-browser": "./bin/agent-browser.js"
   },
+  "files": [
+    "dist",
+    "bin",
+    "README.md"
+  ],
   "scripts": {
     "build": "tsc",
+    "prepare": "npm run build",
     "dev": "ts-node --esm src/cli.ts",
     "start": "node dist/cli.js",
     "test": "bun test"
