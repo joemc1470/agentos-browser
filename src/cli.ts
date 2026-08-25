@@ -963,8 +963,20 @@ function parseParamPairs(pairs: string[]): Record<string, string> {
 
 // ── parse ────────────────────────────────────────────────────────────────────
 
-program.parseAsync(process.argv).catch((err: unknown) => {
-  const msg = err instanceof Error ? err.message : String(err);
-  process.stderr.write(`Error: ${msg}\n`);
-  process.exit(1);
-});
+program
+  .parseAsync(process.argv)
+  .then(() => {
+    // Some libraries (BrowserAPI's deps) leave live handles behind, so the
+    // process never exits on its own after the action resolves — api:extract
+    // finished its work but hung every MCP call at the wrapper's 90s timeout
+    // (2026-08-25; terminal pipelines masked it via SIGPIPE from `head`).
+    // Exit explicitly — but only after stdout flushes: process.exit() drops
+    // un-flushed pipe output, which would truncate large fetch results.
+    const code = process.exitCode ?? 0;
+    process.stdout.write('', () => process.exit(code));
+  })
+  .catch((err: unknown) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`Error: ${msg}\n`);
+    process.exit(1);
+  });
