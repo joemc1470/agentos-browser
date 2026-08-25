@@ -1,11 +1,38 @@
 import type { ExtractedContent, Section } from './types.js';
+import { encodingForModel, getEncoding, type Tiktoken } from 'js-tiktoken';
+
+// ── Tokenizer: real tiktoken, lazy-loaded, cached ──────────────────────────
+
+let _encoder: Tiktoken | null = null;
+
+function getEncoder(): Tiktoken {
+  if (_encoder) return _encoder;
+  try {
+    // cl100k_base matches GPT-4, GPT-3.5, Claude (close enough) — good default
+    _encoder = encodingForModel('gpt-4');
+  } catch {
+    _encoder = getEncoding('cl100k_base');
+  }
+  return _encoder;
+}
 
 /**
- * Estimate token count from a string.
- * Rule of thumb: ~4 characters per token (GPT-style tokenization).
+ * Count tokens accurately using cl100k_base (GPT-4 / Claude-compatible).
+ * For very long strings, falls back to the 4-chars-per-token heuristic
+ * to avoid tiktoken's O(n) cost on multi-MB pages — the inaccuracy is
+ * acceptable when we're already over budget anyway.
  */
 export function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 4);
+  if (!text) return 0;
+  // Fast path for huge pages: tiktoken is O(n) and slow on MB-scale text
+  if (text.length > 500_000) {
+    return Math.ceil(text.length / 4);
+  }
+  try {
+    return getEncoder().encode(text).length;
+  } catch {
+    return Math.ceil(text.length / 4);
+  }
 }
 
 /**

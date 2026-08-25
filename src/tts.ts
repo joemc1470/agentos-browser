@@ -17,7 +17,7 @@ import type {
 import { TTSError } from './types.js';
 
 const DEFAULT_BASE_URL = 'https://api.mistral.ai';
-const DEFAULT_MODEL = 'mistral-tts-latest';
+const DEFAULT_MODEL = 'voxtral-mini-tts-latest';
 const DEFAULT_FORMAT: AudioFormat = 'mp3';
 const DEFAULT_LANGUAGE = 'en';
 const DEFAULT_TIMEOUT = 30_000;
@@ -71,8 +71,12 @@ export class VoxtralTTS {
       voice: voice,
       model: model,
       response_format: format,
-      language: language,
     };
+    // Only include language for non-Mistral endpoints (vLLM etc.)
+    // Mistral cloud API rejects unknown fields.
+    if (language && !this.baseUrl.includes('mistral.ai')) {
+      body.language = language;
+    }
     if (options.speed !== undefined) {
       body.speed = options.speed;
     }
@@ -129,9 +133,12 @@ export class VoxtralTTS {
       voice: voice,
       model: model,
       response_format: format === 'pcm' ? 'pcm' : format,
-      language: language,
       stream: true,
     };
+    // Only include language for non-Mistral endpoints (vLLM etc.)
+    if (language && !this.baseUrl.includes('mistral.ai')) {
+      body.language = language;
+    }
     if (options.speed !== undefined) {
       body.speed = options.speed;
     }

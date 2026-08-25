@@ -4,6 +4,7 @@ import TurndownService from 'turndown';
 import * as cheerio from 'cheerio';
 import type { ExtractedContent, ExtractOptions, Section, Table, Link, PageMetadata } from './types.js';
 import { estimateTokens } from './budgeter.js';
+import { applyDomainRecipe } from './recipes.js';
 
 // Cheerio node type shims (avoid relying on internal cheerio type exports)
 type AnyCheerioNode = { previousSibling: AnyCheerioNode | null; name?: string };
@@ -189,18 +190,82 @@ function extractTables(html: string): Table[] {
   return tables;
 }
 
-// ── Relevance scoring ────────────────────────────────────────────────────────
+// ── Relevance scoring (BM25) ─────────────────────────────────────────────────
 
-function scoreSection(section: Section, queryTerms: string[]): number {
-  const text = `${section.heading} ${section.content}`.toLowerCase();
-  let score = 0;
+const STOPWORDS = new Set([
+  'the', 'a', 'an', 'and', 'or', 'but', 'is', 'are', 'was', 'were', 'be',
+  'been', 'being', 'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would',
+  'could', 'should', 'may', 'might', 'must', 'can', 'this', 'that', 'these',
+  'those', 'i', 'you', 'he', 'she', 'it', 'we', 'they', 'what', 'which', 'who',
+  'when', 'where', 'why', 'how', 'of', 'to', 'in', 'on', 'at', 'by', 'for',
+  'with', 'about', 'as', 'from', 'not', 'no', 'so',
+]);
+
+function tokenize(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length > 2 && !STOPWORDS.has(t))
+    // Simple stemming: strip common English suffixes
+    .map((t) => t.replace(/(?:ing|ed|ly|ies|es|s)$/, ''));
+}
+
+/**
+ * Score sections using BM25 (Okapi BM25 with k1=1.5, b=0.75).
+ * Stores `relevanceScore` on each section in place.
+ */
+function scoreWithBM25(sections: Section[], query: string): void {
+  if (sections.length === 0) return;
+
+  const queryTerms = tokenize(query);
+  if (queryTerms.length === 0) return;
+
+  // Tokenize all sections once
+  const docs = sections.map((s) => tokenize(`${s.heading} ${s.content}`));
+  const docLens = docs.map((d) => d.length);
+  const avgDocLen = docLens.reduce((a, b) => a + b, 0) / docs.length || 1;
+  const N = docs.length;
+
+  // Document frequency for each query term
+  const df = new Map<string, number>();
   for (const term of queryTerms) {
-    const count = (text.match(new RegExp(term, 'g')) ?? []).length;
-    score += count;
-    // Bonus: term appears in heading
-    if (section.heading.toLowerCase().includes(term)) score += 3;
+    let count = 0;
+    for (const doc of docs) {
+      if (doc.includes(term)) count++;
+    }
+    df.set(term, count);
   }
-  return score;
+
+  // BM25 parameters
+  const k1 = 1.5;
+  const b = 0.75;
+
+  for (let i = 0; i < sections.length; i++) {
+    const doc = docs[i];
+    const docLen = docLens[i];
+    let score = 0;
+
+    for (const term of queryTerms) {
+      const termFreq = doc.filter((t) => t === term).length;
+      if (termFreq === 0) continue;
+
+      const docFreq = df.get(term) ?? 0;
+      const idf = Math.log((N - docFreq + 0.5) / (docFreq + 0.5) + 1);
+
+      const numerator = termFreq * (k1 + 1);
+      const denominator = termFreq + k1 * (1 - b + b * (docLen / avgDocLen));
+
+      score += idf * (numerator / denominator);
+    }
+
+    // Heading bonus: query term appearing in heading is high signal
+    const headingTokens = tokenize(sections[i].heading);
+    const headingMatches = queryTerms.filter((t) => headingTokens.includes(t)).length;
+    score += headingMatches * 2;
+
+    sections[i].relevanceScore = score;
+  }
 }
 
 // ── Main extractor ───────────────────────────────────────────────────────────
@@ -238,54 +303,42 @@ export async function extractContent(
   const title = article?.title ?? dom.window.document.title ?? '';
 
   // Stage 2: HTML → markdown
-  const markdown = td.turndown(cleanHtml);
+  let markdown = td.turndown(cleanHtml);
 
-  // Stage 3: Parse into sections
-  const sections = parseSections(markdown);
-
-  // Stage 4: Score sections by relevance if query given
-  if (options.query) {
-    const terms = options.query
-      .toLowerCase()
-      .split(/\s+/)
-      .filter((t) => t.length > 2);
-    for (const s of sections) {
-      s.relevanceScore = scoreSection(s, terms);
-    }
-  }
-
-  // Stage 5: Extract tables + links + metadata from original HTML
-  const tables = extractTables(html);
-  const links = extractLinks(html, url);
-  const metadata = extractMetadata(html);
-
-  // Stage 6: Post-extraction quality check — detect CSS/JS garbage that survived
-  let finalMarkdown = markdown;
-  const cssGarbageRatio = (finalMarkdown.match(/[.#][\w-]+\{|var\(--[\w-]+\)|[\w-]+:\s*[\d.]+(?:rem|px|em)/g) || []).length;
+  // Stage 3: Post-extraction quality check — detect CSS/JS garbage that survived
+  const cssGarbageRatio = (markdown.match(/[.#][\w-]+\{|var\(--[\w-]+\)|[\w-]+:\s*[\d.]+(?:rem|px|em)/g) || []).length;
   if (cssGarbageRatio > 50) {
-    // Markdown is still full of CSS — aggressive cleanup
-    finalMarkdown = finalMarkdown
-      // Remove lines that look like CSS rules
+    markdown = markdown
       .replace(/^.*\{[^}]*\}.*$/gm, '')
-      // Remove CSS variable references
       .replace(/var\(--[\w-]+\)/g, '')
-      // Remove CSS property-value patterns
       .replace(/[\w-]+:\s*[\d.]+(?:rem|px|em|%|vh|vw)[^;\n]*/g, '')
-      // Collapse excessive whitespace
       .replace(/\n{3,}/g, '\n\n')
       .trim();
   }
 
-  const tokenEstimate = estimateTokens(finalMarkdown);
+  // Stage 4: Parse cleaned markdown into sections
+  const sections = parseSections(markdown);
 
-  return {
+  // Stage 5: Score sections by relevance if query given (BM25-style)
+  if (options.query) {
+    scoreWithBM25(sections, options.query);
+  }
+
+  // Stage 6: Extract tables + links + metadata from original HTML
+  const tables = extractTables(html);
+  const links = extractLinks(html, url);
+  const metadata = extractMetadata(html);
+
+  const tokenEstimate = estimateTokens(markdown);
+
+  return applyDomainRecipe({
     title,
     url,
-    markdown: finalMarkdown,
-    sections: parseSections(finalMarkdown),
+    markdown,
+    sections,
     tables,
     links,
     metadata,
     tokenEstimate,
-  };
+  });
 }

@@ -17,6 +17,9 @@ export type {
   Table,
   Link,
   PageMetadata,
+  BrowserReceipt,
+  ContentQualityReport,
+  QualitySignal,
   ParallelOptions,
   CachedResult,
   Cookie,
@@ -34,6 +37,7 @@ export { fetchPage } from './fetcher.js';
 export { extractContent } from './extractor.js';
 export { budgetContent, estimateTokens } from './budgeter.js';
 export { ContentCache } from './cache.js';
+export { assessContentQuality, buildBrowserReceipt, formatReceipt } from './quality.js';
 export { SessionManager } from './session.js';
 export { fetchMany } from './parallel.js';
 export type { FetchResult } from './parallel.js';
@@ -46,6 +50,7 @@ import { extractContent } from './extractor.js';
 import { budgetContent } from './budgeter.js';
 import { ContentCache } from './cache.js';
 import { fetchMany as _fetchMany } from './parallel.js';
+import { buildBrowserReceipt } from './quality.js';
 import type { FetchOptions, ExtractedContent, ParallelOptions } from './types.js';
 
 const _cache = new ContentCache();
@@ -60,7 +65,7 @@ const _cache = new ContentCache();
 export async function browse(
   url: string,
   options: FetchOptions & { maxTokens?: number } = {}
-): Promise<{ content: ExtractedContent; text: string }> {
+): Promise<{ content: ExtractedContent; text: string; receipt: import('./types.js').BrowserReceipt }> {
   // Cache check
   if (!options.noCache) {
     const cached = _cache.get(url, options.cacheMaxAge);
@@ -68,7 +73,15 @@ export async function browse(
       const text = options.maxTokens
         ? budgetContent(cached.content, options.maxTokens)
         : cached.content.markdown;
-      return { content: cached.content, text };
+      const receipt = buildBrowserReceipt({
+        requestedUrl: url,
+        content: cached.content,
+        cacheHit: true,
+        cachedAt: cached.cachedAt,
+        query: options.query,
+        outputText: text,
+      });
+      return { content: cached.content, text, receipt };
     }
   }
 
@@ -85,8 +98,16 @@ export async function browse(
   const text = options.maxTokens
     ? budgetContent(content, options.maxTokens)
     : content.markdown;
+  const receipt = buildBrowserReceipt({
+    requestedUrl: url,
+    page: pageResult,
+    content,
+    cacheHit: false,
+    query: options.query,
+    outputText: text,
+  });
 
-  return { content, text };
+  return { content, text, receipt };
 }
 
 /**
