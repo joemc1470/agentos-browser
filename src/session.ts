@@ -3,11 +3,11 @@ import { join } from 'path';
 import { homedir } from 'os';
 import type { Cookie } from './types.js';
 
-const SESSION_DIR = join(homedir(), '.agent-browser', 'sessions');
+const DEFAULT_SESSION_DIR = join(homedir(), '.agent-browser', 'sessions');
 
-function ensureSessionDir(): void {
-  if (!existsSync(SESSION_DIR)) {
-    mkdirSync(SESSION_DIR, { recursive: true });
+function ensureSessionDir(sessionDir: string): void {
+  if (!existsSync(sessionDir)) {
+    mkdirSync(sessionDir, { recursive: true });
   }
 }
 
@@ -15,8 +15,8 @@ function sanitizeName(name: string): string {
   return name.replace(/[^a-zA-Z0-9_.-]/g, '_');
 }
 
-function sessionFilePath(name: string): string {
-  return join(SESSION_DIR, `${sanitizeName(name)}.json`);
+function sessionFilePath(sessionDir: string, name: string): string {
+  return join(sessionDir, `${sanitizeName(name)}.json`);
 }
 
 interface SessionData {
@@ -26,8 +26,14 @@ interface SessionData {
 }
 
 export class SessionManager {
+  private readonly sessionDir: string;
+
+  constructor(opts: { rootDir?: string } = {}) {
+    this.sessionDir = opts.rootDir ? join(opts.rootDir, 'sessions') : DEFAULT_SESSION_DIR;
+  }
+
   getCookies(name: string): Cookie[] {
-    const path = sessionFilePath(name);
+    const path = sessionFilePath(this.sessionDir, name);
     if (!existsSync(path)) return [];
 
     try {
@@ -42,7 +48,7 @@ export class SessionManager {
   }
 
   setCookies(name: string, cookies: Cookie[]): void {
-    ensureSessionDir();
+    ensureSessionDir(this.sessionDir);
 
     const data: SessionData = {
       name,
@@ -51,14 +57,14 @@ export class SessionManager {
     };
 
     try {
-      writeFileSync(sessionFilePath(name), JSON.stringify(data, null, 2), 'utf-8');
+      writeFileSync(sessionFilePath(this.sessionDir, name), JSON.stringify(data, null, 2), 'utf-8');
     } catch {
       // Non-fatal
     }
   }
 
   clearSession(name: string): void {
-    const path = sessionFilePath(name);
+    const path = sessionFilePath(this.sessionDir, name);
     if (existsSync(path)) {
       unlinkSync(path);
     }

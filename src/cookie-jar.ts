@@ -15,8 +15,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from '
 import { join } from 'path';
 import { homedir } from 'os';
 
-const COOKIE_DIR = join(homedir(), '.agent-browser', 'cookies');
-const ALLOWLIST_FILE = join(homedir(), '.agent-browser', 'cookie-allowlist.json');
+const DEFAULT_ROOT_DIR = join(homedir(), '.agent-browser');
 
 interface StoredCookie {
   name: string;
@@ -28,13 +27,13 @@ function sanitizeDomain(host: string): string {
   return host.toLowerCase().replace(/[^a-z0-9_.-]/g, '_');
 }
 
-function loadAllowlist(): Set<string> {
+function loadAllowlist(allowlistFile: string): Set<string> {
   const out = new Set<string>();
   const env = process.env['AGENT_BROWSER_COOKIE_DOMAINS'];
   if (env) for (const d of env.split(',')) { const t = d.trim().toLowerCase(); if (t) out.add(t); }
   try {
-    if (existsSync(ALLOWLIST_FILE)) {
-      const arr = JSON.parse(readFileSync(ALLOWLIST_FILE, 'utf-8'));
+    if (existsSync(allowlistFile)) {
+      const arr = JSON.parse(readFileSync(allowlistFile, 'utf-8'));
       if (Array.isArray(arr)) for (const d of arr) { const t = String(d).trim().toLowerCase(); if (t) out.add(t); }
     }
   } catch { /* ignore malformed allowlist */ }
@@ -43,9 +42,12 @@ function loadAllowlist(): Set<string> {
 
 export class CookieJar {
   private allow: Set<string>;
+  private readonly cookieDir: string;
 
-  constructor() {
-    this.allow = loadAllowlist();
+  constructor(opts: { rootDir?: string } = {}) {
+    const rootDir = opts.rootDir ?? DEFAULT_ROOT_DIR;
+    this.cookieDir = join(rootDir, 'cookies');
+    this.allow = loadAllowlist(join(rootDir, 'cookie-allowlist.json'));
   }
 
   /** A host is allowed if it equals or is a subdomain of any allowlist entry. */
@@ -58,7 +60,7 @@ export class CookieJar {
   }
 
   private path(host: string): string {
-    return join(COOKIE_DIR, `${sanitizeDomain(host)}.json`);
+    return join(this.cookieDir, `${sanitizeDomain(host)}.json`);
   }
 
   private read(host: string): StoredCookie[] {
@@ -101,7 +103,7 @@ export class CookieJar {
       else existing.set(name, { name, value, expires });
     }
     try {
-      if (!existsSync(COOKIE_DIR)) mkdirSync(COOKIE_DIR, { recursive: true, mode: 0o700 });
+      if (!existsSync(this.cookieDir)) mkdirSync(this.cookieDir, { recursive: true, mode: 0o700 });
       writeFileSync(this.path(hostname), JSON.stringify([...existing.values()], null, 2), { encoding: 'utf-8', mode: 0o600 });
     } catch { /* non-fatal */ }
   }
